@@ -43,6 +43,8 @@ public:
             pipeline::PipelineBuilderContext* context) override;
 
 private:
+    ExprContext* _runtime_filter_alias(SlotId slot_id);
+
     std::vector<SlotId> _slot_ids;
     std::vector<ExprContext*> _expr_ctxs;
     std::vector<bool> _type_is_nullable;

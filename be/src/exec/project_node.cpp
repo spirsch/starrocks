@@ -240,9 +240,34 @@ void ProjectNode::push_down_tuple_slot_mappings(RuntimeState* state,
     }
 }
 
+ExprContext* ProjectNode::_runtime_filter_alias(SlotId slot_id) {
+    for (size_t i = 0; i < _slot_ids.size(); ++i) {
+        if (_slot_ids[i] != slot_id) continue;
+        // Recomputing a projection can draw a different random salt. Only relay child slots,
+        // excluding common expressions that are materialized inside this project.
+        auto* expr = _expr_ctxs[i]->root();
+        if (!expr->is_slotref() || !expr->is_bound(child(0)->get_tuple_ids())) return nullptr;
+
+        // A lower project that rejects the rewritten filter would leave it in the temporary
+        // collector, which is closed after pushdown. Check the alias chain before taking ownership.
+        if (child(0)->type() == TPlanNodeType::PROJECT_NODE) {
+            auto* project = down_cast<ProjectNode*>(child(0));
+            if (!project->_runtime_filter_alias(down_cast<ColumnRef*>(expr)->slot_id())) return nullptr;
+        }
+        return _expr_ctxs[i];
+    }
+    return nullptr;
+}
+
 void ProjectNode::push_down_join_runtime_filter(RuntimeState* state, RuntimeFilterProbeCollector* collector) {
-    // accept runtime filters from parent if possible.
-    _runtime_filter_collector.push_down(state, id(), collector, _tuple_ids, _local_rf_waiting_set);
+    auto child_slot = [&](const RuntimeFilterProbeDescriptor& probe) {
+        SlotId slot_id;
+        return probe.is_probe_slot_ref(&slot_id) ? _runtime_filter_alias(slot_id) : nullptr;
+    };
+
+    // Leave rejected filters at the parent. The pipeline project operator does not evaluate them.
+    _runtime_filter_collector.push_down(state, id(), collector, _tuple_ids, _local_rf_waiting_set,
+                                        [&](const auto& probe) { return child_slot(probe) != nullptr; });
 
     // check to see if runtime filters can be rewritten
     auto& descriptors = _runtime_filter_collector.descriptors();
@@ -251,27 +276,12 @@ void ProjectNode::push_down_join_runtime_filter(RuntimeState* state, RuntimeFilt
     auto iter = descriptors.begin();
     while (iter != descriptors.end()) {
         RuntimeFilterProbeDescriptor* rf_desc = iter->second;
-        if (!rf_desc->can_push_down_runtime_filter()) {
+        if (!rf_desc->can_push_down_runtime_filter() || !rf_desc->is_bound(_tuple_ids)) {
             ++iter;
             continue;
         }
-        SlotId slot_id;
-        // bound to this tuple and probe expr is slot ref.
-        if (!rf_desc->is_bound(_tuple_ids) || !rf_desc->is_probe_slot_ref(&slot_id)) {
-            ++iter;
-            continue;
-        }
-        bool match = false;
-        for (int i = 0; i < _slot_ids.size(); i++) {
-            if (_slot_ids[i] == slot_id) {
-                // replace with new probe expr
-                ExprContext* new_probe_expr_ctx = _expr_ctxs[i];
-                rf_desc->replace_probe_expr_ctx(state, row_desc(), new_probe_expr_ctx);
-                match = true;
-                break;
-            }
-        }
-        if (match) {
+        if (auto* alias = child_slot(*rf_desc)) {
+            rf_desc->replace_probe_expr_ctx(state, row_desc(), alias);
             rewritten_collector.add_descriptor(rf_desc);
             iter = descriptors.erase(iter);
         } else {
