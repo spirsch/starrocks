@@ -1,0 +1,20 @@
+-- name: test_skew_join_runtime_filter
+CREATE TABLE sj_probe (id INT NOT NULL, k INT) DUPLICATE KEY(id)
+DISTRIBUTED BY HASH(id) BUCKETS 3 PROPERTIES ("replication_num"="1");
+CREATE TABLE sj_build (id INT NOT NULL, k INT) DUPLICATE KEY(id)
+DISTRIBUTED BY HASH(id) BUCKETS 3 PROPERTIES ("replication_num"="1");
+INSERT INTO sj_probe VALUES (1, 7), (2, 7), (3, 9), (4, 11), (5, NULL);
+INSERT INTO sj_build VALUES (1, 7), (2, 7), (3, 9);
+SET enable_optimize_skew_join_v1 = true;
+SET enable_optimize_skew_join_v2 = false;
+SET enable_global_runtime_filter = true;
+SET enable_multicolumn_global_runtime_filter = true;
+SET global_runtime_filter_probe_min_size = 0;
+SET broadcast_row_limit = 0;
+-- The outer join keeps the salt inline in the projection. Both filters must use the same salt as the shuffle.
+function: assert_explain_verbose_contains('SELECT p.id, b.id, e.id FROM sj_probe p JOIN [skew|p.k(7)] sj_build b ON p.k = b.k LEFT JOIN sj_build e ON p.id = e.id ORDER BY 1, 2, 3', 'INNER JOIN (PARTITIONED)', ': rand_col), remote = false', ': k), remote = false')
+SELECT p.id, b.id, e.id FROM sj_probe p JOIN [skew|p.k(7)] sj_build b ON p.k = b.k LEFT JOIN sj_build e ON p.id = e.id ORDER BY 1, 2, 3;
+CLEANUP {
+    DROP TABLE IF EXISTS sj_probe;
+    DROP TABLE IF EXISTS sj_build;
+} END CLEANUP
