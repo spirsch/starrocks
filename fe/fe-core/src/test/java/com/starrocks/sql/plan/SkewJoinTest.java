@@ -142,6 +142,29 @@ public class SkewJoinTest extends PlanTestBase {
     }
 
     @Test
+    public void testRuntimeFilterProbesSkewJoinSaltColumn() throws Exception {
+        // The outer join keeps the random salt inline in the projection.
+        String plan = getVerboseExplain("select * from (select * from test.customer join test.part"
+                + " on c_mktsegment = p_name) t left join test.nation on t.c_nationkey = n_nationkey");
+        assertMatches(plan, "<-> CASE WHEN .* THEN round\\[\\(rand\\[");
+        assertSaltedJoinFilters(plan);
+
+        // Without the outer join the salt uses a common expression local to the projection.
+        plan = getVerboseExplain("select * from test.customer join test.part on c_mktsegment = p_name");
+        assertCContains(plan, "common expressions:", "<-> rand[(");
+        assertSaltedJoinFilters(plan);
+    }
+
+    private static void assertSaltedJoinFilters(String plan) {
+        // The original key's filter also needs the salt to select the correct partition.
+        assertMatches(plan, "build_expr = \\(\\d+: rand_col\\), remote = false");
+        assertMatches(plan, "build_expr = \\(\\d+: P_NAME\\), remote = false");
+        assertMatches(plan, "probe_expr = \\(\\d+: rand_col\\)");
+        assertMatches(plan, "probe_expr = \\(\\d+: C_MKTSEGMENT\\)");
+        assertNotMatches(plan, "filter_id = .*(rand\\(|CASE WHEN)");
+    }
+
+    @Test
     public void testSkewJoinWithLeftJoin() throws Exception {
         String sql = "select v2, v5 from t0 left join[skew|t0.v1(1,2)] t1 on v1 = v4 ";
         String sqlPlan = getFragmentPlan(sql);

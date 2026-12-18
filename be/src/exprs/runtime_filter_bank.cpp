@@ -1022,9 +1022,10 @@ static bool contains_dict_mapping_expr(RuntimeFilterProbeDescriptor* probe_desc)
     return contains_dict_mapping_expr(probe_expr_ctx->root());
 }
 
-void RuntimeFilterProbeCollector::push_down(const RuntimeState* state, TPlanNodeId target_plan_node_id,
-                                            RuntimeFilterProbeCollector* parent, const std::vector<TupleId>& tuple_ids,
-                                            std::set<TPlanNodeId>& local_rf_waiting_set) {
+void RuntimeFilterProbeCollector::push_down(
+        const RuntimeState* state, TPlanNodeId target_plan_node_id, RuntimeFilterProbeCollector* parent,
+        const std::vector<TupleId>& tuple_ids, std::set<TPlanNodeId>& local_rf_waiting_set,
+        const std::function<bool(const RuntimeFilterProbeDescriptor&)>& can_accept) {
     if (this == parent) return;
     auto iter = parent->_descriptors.begin();
     while (iter != parent->_descriptors.end()) {
@@ -1036,7 +1037,7 @@ void RuntimeFilterProbeCollector::push_down(const RuntimeState* state, TPlanNode
         if (desc->is_bound(tuple_ids) &&
             !(state->broadcast_join_right_offsprings().contains(target_plan_node_id) &&
               state->non_broadcast_rf_ids().contains(desc->filter_id())) &&
-            !contains_dict_mapping_expr(desc)) {
+            !contains_dict_mapping_expr(desc) && (!can_accept || can_accept(*desc))) {
             add_descriptor(desc);
             if (desc->is_local()) {
                 local_rf_waiting_set.insert(desc->build_plan_node_id());
