@@ -1,0 +1,49 @@
+-- name: test_skew_join_runtime_filter
+CREATE TABLE sj_probe (id INT NOT NULL, k INT) DUPLICATE KEY(id)
+DISTRIBUTED BY HASH(id) BUCKETS 3 PROPERTIES ("replication_num"="1");
+-- result:
+-- !result
+CREATE TABLE sj_build (id INT NOT NULL, k INT) DUPLICATE KEY(id)
+DISTRIBUTED BY HASH(id) BUCKETS 3 PROPERTIES ("replication_num"="1");
+-- result:
+-- !result
+INSERT INTO sj_probe VALUES (1, 7), (2, 7), (3, 9), (4, 11), (5, NULL);
+-- result:
+-- !result
+INSERT INTO sj_build VALUES (1, 7), (2, 7), (3, 9);
+-- result:
+-- !result
+SET enable_optimize_skew_join_v1 = true;
+-- result:
+-- !result
+SET enable_optimize_skew_join_v2 = false;
+-- result:
+-- !result
+SET enable_global_runtime_filter = true;
+-- result:
+-- !result
+SET enable_multicolumn_global_runtime_filter = true;
+-- result:
+-- !result
+SET global_runtime_filter_probe_min_size = 0;
+-- result:
+-- !result
+SET broadcast_row_limit = 0;
+-- result:
+-- !result
+function: assert_explain_verbose_contains('SELECT p.id, b.id, e.id FROM sj_probe p JOIN [skew|p.k(7)] sj_build b ON p.k = b.k LEFT JOIN sj_build e ON p.id = e.id ORDER BY 1, 2, 3', 'INNER JOIN (PARTITIONED)', ': rand_col), remote = false', ': k), remote = false')
+-- result:
+None
+-- !result
+SELECT p.id, b.id, e.id FROM sj_probe p JOIN [skew|p.k(7)] sj_build b ON p.k = b.k LEFT JOIN sj_build e ON p.id = e.id ORDER BY 1, 2, 3;
+-- result:
+1	1	1
+1	2	1
+2	1	2
+2	2	2
+3	3	3
+-- !result
+CLEANUP {
+    DROP TABLE IF EXISTS sj_probe;
+    DROP TABLE IF EXISTS sj_build;
+} END CLEANUP
