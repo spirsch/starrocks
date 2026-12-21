@@ -496,6 +496,27 @@ public class CoordinatorTest extends PlanTestBase {
     }
 
     @Test
+    public void testAllRuntimeFiltersGetLayoutWithoutBucketAssignment() {
+        PlanFragment fragment = genFragment();
+        fragment.setPipelineDop(8);
+        ExecutionFragment execFragment = new ExecutionFragment(null, fragment, 0);
+        execFragment.addInstance(new FragmentInstance(null, execFragment));
+        for (int id = 0; id < 2; id++) {
+            RuntimeFilterDescription filter = new RuntimeFilterDescription(ctx.getSessionVariable());
+            filter.setFilterId(id);
+            filter.setJoinMode(JoinNode.DistributionMode.PARTITIONED);
+            fragment.getBuildRuntimeFilters().put(id, filter);
+        }
+
+        execFragment.setLayoutInfosForRuntimeFilters();
+
+        for (RuntimeFilterDescription filter : fragment.getBuildRuntimeFilters().values()) {
+            Assertions.assertEquals(1, filter.getNumInstances());
+            Assertions.assertEquals(8, filter.getNumDriversPerInstance());
+        }
+    }
+
+    @Test
     public void testColocateRuntimeFilter() throws IOException, StarRocksException {
         testComputeBucketSeq2InstanceOrdinal(JoinNode.DistributionMode.COLOCATE);
     }

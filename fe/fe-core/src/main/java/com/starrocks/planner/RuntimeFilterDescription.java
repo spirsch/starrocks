@@ -496,9 +496,12 @@ public class RuntimeFilterDescription {
         return broadcastGRFDestinations;
     }
 
-    // Only use partition_by_exprs when the grf is remote and joinMode is partitioned.
+    boolean usesLocalShuffle() {
+        return computeLocalLayout() == TRuntimeFilterLayoutMode.PIPELINE_SHUFFLE;
+    }
+
     private boolean isCanUsePartitionByExprs() {
-        return hasRemoteTargets && joinMode != BROADCAST;
+        return (hasRemoteTargets && joinMode != BROADCAST) || usesLocalShuffle();
     }
 
     public String toExplainString(int probeNodeId) {

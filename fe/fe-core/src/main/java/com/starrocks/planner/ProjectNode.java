@@ -214,8 +214,8 @@ public class ProjectNode extends PlanNode {
             return false;
         }
 
-        // Both the probe and partition routing must use the value produced here. Re-evaluating a
-        // random skew-join salt can select the wrong filter partition. Common slots are local to this project.
+        // Re-evaluating a non-deterministic expression can change the probe value or select the
+        // wrong filter partition. Common slots are available only within this projection.
         if (requiresProjection(probeExpr) || partitionByExprs.stream().anyMatch(this::requiresProjection)) {
             return false;
         }
