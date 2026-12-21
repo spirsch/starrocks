@@ -282,16 +282,22 @@ public class ExchangeNode extends PlanNode {
         // - session variable enabled &
         // - this rf has been accepted by children nodes(global rf).
         boolean isBound = ExprUtils.isBoundByTupleIds(probeExpr, getTupleIds());
-        // local runtime filter won't use partition by expr to evaluate runtime filters
-        if (!description.inLocalFragmentInstance()) {
+        // A local pipeline shuffle must hash the same keys as the build side to select the driver.
+        boolean local = description.inLocalFragmentInstance();
+        boolean usePartitionKeys = !local || description.usesLocalShuffle();
+        if (local && usePartitionKeys && partitionByExprs.isEmpty()) {
+            return accept;
+        }
+        if (usePartitionKeys) {
             isBound = isBound && partitionByExprs.stream()
                     .allMatch(expr -> ExprUtils.isBoundByTupleIds(expr, getTupleIds()));
         }
         if (isBound && description.canAcceptFilter(this, context)) {
-            if (onExchangeNode || (description.isLocalApplicable() && description.inLocalFragmentInstance())) {
+            if (onExchangeNode || (description.isLocalApplicable() && local)) {
                 description.addProbeExpr(id.asInt(), probeExpr);
-                description.addPartitionByExprsIfNeeded(id.asInt(), probeExpr,
-                        description.inLocalFragmentInstance() ? Lists.newArrayList() : partitionByExprs);
+                if (usePartitionKeys) {
+                    description.addPartitionByExprsIfNeeded(id.asInt(), probeExpr, partitionByExprs);
+                }
                 probeRuntimeFilters.add(description);
                 accept = true;
             }
